@@ -44,5 +44,5 @@ func (t *task) promptAdvice(prompt string, ordinal int) {
 	case "评审":
 		advice = "标明要检查的改动和最关心的风险。"
 	}
-	t.add(finding{"prompt", "使用方式", "tip", "任务目标可能不够具体", "首个可见请求没有明确对象或验收标准。若已有上下文可忽略。", advice, ordinal})
+	t.add(finding{"prompt", "使用方式", "tip", "任务目标可能不够具体", "首个可见请求没有明确对象或验收标准。若已有上下文可忽略。", advice, ordinal, ""})
 }

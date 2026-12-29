@@ -47,6 +47,7 @@ type tool struct {
 	} `json:"result_events"`
 }
 type message struct {
+	Thinking bool      `json:"has_thinking"`
 	Ordinal  int       `json:"ordinal"`
 	Role     string    `json:"role"`
 	Content  string    `json:"content"`

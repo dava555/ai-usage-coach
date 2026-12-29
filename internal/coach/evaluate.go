@@ -19,6 +19,7 @@ type finding struct {
 	Evidence string `json:"evidence"`
 	Advice   string `json:"advice"`
 	Ordinal  int    `json:"ordinal"`
+	Source   string `json:"source,omitempty"`
 }
 type task struct {
 	ID       string    `json:"id"`
@@ -32,6 +33,7 @@ type task struct {
 	Output   int       `json:"output"`
 	Calls    int       `json:"calls"`
 	Findings []finding `json:"findings"`
+	Semantic semantic  `json:"semantic"`
 	last     time.Time
 }
 
@@ -124,7 +126,7 @@ func assess(s session, turn int, rows []message) task {
 				seq.reads = nil
 				testEvidence = false
 				if readonly && !failed {
-					t.add(finding{"scope", "产出", "warn", "只读任务出现写操作", "用户明确限制修改，本轮出现编辑或写入调用。", "暂停后续写入，核对实际差异和原始授权范围。", m.Ordinal})
+					t.add(finding{"scope", "产出", "warn", "只读任务出现写操作", "用户明确限制修改，本轮出现编辑或写入调用。", "暂停后续写入，核对实际差异和原始授权范围。", m.Ordinal, ""})
 				}
 			}
 			if c.Category == "Bash" && testCommand.MatchString(c.shell()) {
@@ -132,17 +134,20 @@ func assess(s session, turn int, rows []message) task {
 			}
 			t.observe(&seq, c, m.Ordinal, failed)
 		}
-		if m.Role == "assistant" && !m.System && len(m.Tools) == 0 && strings.TrimSpace(m.Content) != "" {
+		if m.Role == "assistant" && !m.System && !(s.Agent == "codex" && m.Thinking) && len(m.Tools) == 0 && strings.TrimSpace(m.Content) != "" {
 			t.Status = "已有回复"
 			if passedClaim.MatchString(m.Content) && !testEvidence {
-				t.add(finding{"verification", "产出", "tip", "测试结论缺少本轮执行证据", "回复提到测试通过，未观察到可匹配的测试命令和结果。", "核对 CI 记录或本次测试输出，已有证据时无需重跑。", m.Ordinal})
+				t.add(finding{"verification", "产出", "tip", "测试结论缺少本轮执行证据", "回复提到测试通过，未观察到可匹配的测试命令和结果。", "核对 CI 记录或本次测试输出，已有证据时无需重跑。", m.Ordinal, ""})
 			}
 		}
 	}
 	if !first.Time.IsZero() {
 		t.Seconds = max(0, t.last.Sub(first.Time).Seconds())
 	}
-	t.budgets(prompt, rows[len(rows)-1].Ordinal)
+	last := rows[len(rows)-1]
+	t.budgets(prompt, last.Ordinal)
+	t.Semantic = selfReview(s.Agent, first, last)
+	t.addSuggestions()
 	return t
 }
 
@@ -215,9 +220,9 @@ func (t *task) observe(seq *series, c tool, ordinal int, failed bool) {
 		}
 		seq.failures++
 		if seq.failures >= 3 {
-			t.add(finding{"retry_failure", "使用方式", "warn", "相同操作连续失败", fmt.Sprintf("连续 %d 次调用的工具和参数一致，结果均包含错误信号。", seq.failures), "先查权限、路径或运行环境，条件改变后再重试。", ordinal})
+			t.add(finding{"retry_failure", "使用方式", "warn", "相同操作连续失败", fmt.Sprintf("连续 %d 次调用的工具和参数一致，结果均包含错误信号。", seq.failures), "先查权限、路径或运行环境，条件改变后再重试。", ordinal, ""})
 			if span := int(t.last.Sub(seq.since).Seconds()); span >= 90 {
-				t.add(finding{"retry_time", "耗时", "warn", "失败重试持续较久", fmt.Sprintf("从首个失败到最近一次相同调用跨越 %d 秒，包含可能的等待。", span), "先确认是否在等待外部条件。若没有，停止原样重试并定位根因。", ordinal})
+				t.add(finding{"retry_time", "耗时", "warn", "失败重试持续较久", fmt.Sprintf("从首个失败到最近一次相同调用跨越 %d 秒，包含可能的等待。", span), "先确认是否在等待外部条件。若没有，停止原样重试并定位根因。", ordinal, ""})
 			}
 		}
 		return
@@ -241,7 +246,7 @@ func (t *task) observe(seq *series, c tool, ordinal int, failed bool) {
 	if seq.reads[fingerprint] > 1 {
 		seq.duplicateChars += d.chars
 		seq.duplicateCalls++
-		t.add(finding{"duplicate_output", "Token", "tip", "大段读取结果重复", fmt.Sprintf("相同参数再次返回相同内容，共 %d 次重复，涉及 %d 个字符。", seq.duplicateCalls, seq.duplicateChars), "确认是否在复核变更。若上下文仍有效，复用前次结果或只取目标行。", ordinal})
+		t.add(finding{"duplicate_output", "Token", "tip", "大段读取结果重复", fmt.Sprintf("相同参数再次返回相同内容，共 %d 次重复，涉及 %d 个字符。", seq.duplicateCalls, seq.duplicateChars), "确认是否在复核变更。若上下文仍有效，复用前次结果或只取目标行。", ordinal, ""})
 	}
 }
 
@@ -257,7 +262,7 @@ func (t *task) budgets(prompt string, ordinal int) {
 			limit *= 60
 		}
 		if t.Seconds > float64(limit) {
-			t.add(finding{"time_budget", "耗时", "warn", "活动跨度超过给定时限", fmt.Sprintf("首末事件相隔 %.2f 秒，提问中的时限为 %d 秒。", t.Seconds, limit), "区分工具运行和外部等待，先给出已有结果与剩余工作。", ordinal})
+			t.add(finding{"time_budget", "耗时", "warn", "活动跨度超过给定时限", fmt.Sprintf("首末事件相隔 %.2f 秒，提问中的时限为 %d 秒。", t.Seconds, limit), "区分工具运行和外部等待，先给出已有结果与剩余工作。", ordinal, ""})
 		}
 	}
 	if parts := tokenLimit.FindStringSubmatch(prompt); parts != nil {
@@ -269,7 +274,7 @@ func (t *task) budgets(prompt string, ordinal int) {
 			limit *= 1000
 		}
 		if t.Tokens > limit {
-			t.add(finding{"token_budget", "Token", "warn", "本轮用量超过提问中的预算", fmt.Sprintf("记录 %d 个 Token（含缓存），给定预算 %d。", t.Tokens, limit), "核实预算是否包含缓存，收窄下一次工具输出。", ordinal})
+			t.add(finding{"token_budget", "Token", "warn", "本轮用量超过提问中的预算", fmt.Sprintf("记录 %d 个 Token（含缓存），给定预算 %d。", t.Tokens, limit), "核实预算是否包含缓存，收窄下一次工具输出。", ordinal, ""})
 		}
 	}
 }

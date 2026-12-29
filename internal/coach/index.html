@@ -29,7 +29,7 @@ small,.muted{font-size:13px;color:var(--sub)}
 #areas,.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 #areas{margin:18px 0 24px}
 #areas button{display:flex;align-items:center;gap:11px;padding:16px;border-radius:12px;font-weight:600}
-#areas svg{color:var(--green);width:23px}
+#areas svg{color:var(--green);width:23px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 #areas button[aria-pressed=true]{border-color:var(--green);background:var(--mint);box-shadow:inset 0 0 0 1px var(--green)}
 #areas b{font-size:22px;margin-left:auto}
 #areas b.hot{color:var(--amber)}
@@ -47,6 +47,18 @@ small,.muted{font-size:13px;color:var(--sub)}
 #detail p,#detail h3,#detail h2{overflow-wrap:anywhere}
 .metrics{margin:20px 0 8px;border-block:1px solid var(--line);padding:14px 0}
 .metrics b{display:block;font-size:19px;overflow-wrap:anywhere}
+.guide{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap;margin-top:14px;padding:12px 14px;color:#354961;background:#eeeffe;border-radius:10px;font-size:14px}
+.guide b{color:#51468a}
+.guide code{display:inline-block;background:white;color:#51468a;border-radius:5px;padding:2px 6px;font-size:13px;overflow-wrap:anywhere}
+#semantic{margin-top:14px;overflow-wrap:anywhere}
+.model{color:#51468a;background:#efecff}
+#semantic.enabled{padding:13px 15px;background:#f8f8ff;border:1px solid #e0def1;border-radius:10px}
+.verdicts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+.verdicts b{display:block}
+#semantic .attention{color:var(--amber)}
+#semantic p.attention{font-weight:650;margin:10px 0 0}
+.references{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.references b{color:#51468a}
 article{padding:18px 0 0}
 article+article{border-top:1px solid var(--line);margin-top:20px}
 article h3{margin:9px 0 5px}
@@ -75,6 +87,11 @@ footer{margin:18px 0 32px}
   #filters button,#filters select{padding:6px 9px}
   #stamp{width:100%}
   #detail .end{margin:0}
+  .guide{display:grid;grid-template-columns:minmax(0,1fr)}
+  .verdicts{grid-template-columns:1fr;gap:6px}
+  .verdicts div{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+  .verdicts b{text-align:right}
+  .verdicts small{flex:none}
 }
 </style>
 <header><div>
@@ -86,6 +103,10 @@ footer{margin:18px 0 32px}
   <p id="notice" role="alert" hidden></p>
   <h1>实时评估</h1>
   <p class="muted">按当前智能体统计各类提醒。点击类别筛选任务，再次点击取消。</p>
+  <aside class="guide" id="guide" aria-label="开启 Codex 同轮自评">
+    <b>Codex 同轮自评</b>
+    <span>安装技能后，在任务前加上 <code>$ai-usage-coach</code>，当前模型会在答复末尾给出自评。</span>
+  </aside>
   <div id="areas" role="group" aria-label="按提醒类别筛选"></div>
   <div id="filters" class="row">
     <h2 id="count">任务</h2>
@@ -107,6 +128,7 @@ footer{margin:18px 0 32px}
         <div><small>观测跨度</small><b id="duration"></b></div>
       </div>
       <p class="muted" id="note"></p>
+      <section id="semantic" aria-label="模型评估"></section>
       <div id="findings"></div>
     </section>
   </div>
@@ -133,20 +155,25 @@ function node(tag, text, cls='') {
 }
 for (const [name, path] of Object.entries(icons)) {
   const button = node('button','');
-  // SVG paths are static, never taken from a transcript.
-  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
-  button.append(name,node('b','—'));
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(ns,'svg'), shape = document.createElementNS(ns,'path');
+  icon.setAttribute('viewBox','0 0 24 24');
+  icon.setAttribute('aria-hidden','true');
+  shape.setAttribute('d',path);
+  icon.append(shape);
+  button.append(icon,name,node('b','—'));
   button.onclick = () => { area = area === name ? '' : name; render(); };
   $('areas').append(button);
 }
-const findings = t => (t.findings || []).filter(f => (!area || area === f.area) &&
+const signals = t => (t.findings || []).filter(f => t.agent === 'codex' || f.source !== 'semantic');
+const findings = t => signals(t).filter(f => (!area || area === f.area) &&
   (!['warn','tip'].includes($('level').value) || f.level === $('level').value));
 function render() {
   const tasks = data.tasks.filter(t => !$('agent').value || t.agent === $('agent').value);
   Object.keys(icons).forEach((name,i) => {
     const btn = $('areas').children[i], count = btn.lastElementChild;
     btn.setAttribute('aria-pressed',area === name);
-    count.textContent = tasks.reduce((sum,t) => sum + (t.findings || []).filter(f => f.area === name).length,0);
+    count.textContent = tasks.reduce((sum,t) => sum + signals(t).filter(f => f.area === name).length,0);
     count.classList.toggle('hot', Number(count.textContent)>0);
   });
   const shown = tasks.filter(t => (!area && !$('level').value) || findings(t).length);
@@ -154,8 +181,12 @@ function render() {
   $('panel').hidden = !shown.length;
   $('empty').hidden = !!shown.length;
   $('empty').textContent = data.tasks.length ? '没有符合筛选条件的任务。请重置筛选。' : '等待新任务。开始一轮对话后，评估会自动显示在这里。';
-  if (!shown.length) return;
+  if (!shown.length) {
+    $('guide').hidden = $('agent').value === 'claude';
+    return;
+  }
   const active = shown.find(t => key(t) === selected) || shown.find(t => findings(t).some(f => f.level==='warn')) || shown[0];
+  $('guide').hidden = active.agent !== 'codex';
   selected = key(active);
   // Reuse buttons by task so polling preserves keyboard focus and list scroll.
   const list = $('list'), existing = new Map(Array.from(list.children,btn => [btn.dataset.key,btn]));
@@ -184,6 +215,57 @@ function render() {
   existing.forEach(btn=>btn.remove());
   detail(active);
 }
+const dimensions = [
+  ['是否交给 AI','delegation',{suitable:'适合',shortcut:'有更直接的做法'}],
+  ['目标与执行','alignment',{on_track:'符合目标',scope_creep:'可能超出范围',overengineered:'可能过度设计'}],
+  ['交付证据','delivery',{supported:'有证据支持',missing:'缺少证据',contradicted:'与证据矛盾'}],
+  ['Token 使用','context',{efficient:'上下文精简',redundant:'可能存在冗余'}],
+  ['任务耗时','elapsed',{reasonable:'耗时合理',stalled:'进展可能停滞'}]
+];
+function selfReview(task) {
+  const review = task.semantic;
+  const box = $('semantic');
+  box.replaceChildren();
+  box.hidden = task.agent !== 'codex';
+  if (box.hidden) return;
+  if (!review || review.state === 'off') {
+    box.className = 'muted';
+    box.textContent = '本轮暂无自评，仍可查看规则提醒。';
+    return;
+  }
+  box.className = 'enabled';
+  const head = node('div','','row');
+  const ready = review.state === 'ready';
+  head.append(node('b','当前模型自评'),node('span',ready?'已自评':'自评格式无效',ready?'tag model':'tag warn'));
+  box.append(head);
+  if (ready) {
+    const verdicts = node('div','','verdicts');
+    for (const [title,key,labels] of dimensions) {
+      const item = node('div',''), value = review[key];
+      const caution = ['shortcut','scope_creep','overengineered','missing','contradicted','redundant','stalled'].includes(value);
+      const label = Object.hasOwn(labels,value) ? labels[value] : '无法判断';
+      item.append(node('small',title),node('b',label,caution?'attention':''));
+      verdicts.append(item);
+    }
+    const refs = node('div','','references muted');
+    const numbers = (review.ordinals || []).filter(n => Number.isInteger(n) && n>=0);
+    refs.append('证据记录',node('b',numbers.map(n => '#'+(n+1)).join(' · ') || '未提供'));
+    refs.append('模型推断仅供参考，仍需独立验收。');
+    box.append(verdicts,refs);
+    const compare = {
+      scope: review.alignment === 'on_track',
+      verification: review.delivery === 'supported',
+      duplicate_output: review.context === 'efficient',
+      retry_time: review.elapsed === 'reasonable'
+    };
+    const conflicts = signals(task).filter(f => compare[f.code] === true);
+    if (conflicts.length) {
+      head.after(node('p','自评需复核 · '+conflicts.map(f => f.title).join('、'),'attention'));
+    }
+  }
+  const cost = task.tokens ? '自评用量已含在本轮 Token 中。' : '自评随本轮答复生成，用量待上报。';
+  box.append(node('p',cost,'muted'));
+}
 function detail(t) {
   $('kind').textContent = t.kind;
   $('phase').textContent = t.status;
@@ -195,10 +277,12 @@ function detail(t) {
   const s = Math.round(t.seconds);
   $('duration').textContent = !Number.isFinite(s) || s<0 ? '—' : (s>=60 ? Math.floor(s/60)+' 分 ' : '')+(s%60)+' 秒';
   if (!t.tokens) { $('tokens').textContent = '待上报'; $('cached').textContent = '—'; }
-  $('note').textContent = !t.tokens ? '尚未收到本轮用量。观测跨度可能包含等待。' : '其中输出 '+fmt(t.output)+' Token。观测跨度可能包含等待，不能据此判断实际工作时长。';
-  const issues = findings(t), change = JSON.stringify([selected,issues]);
+  const usage = t.tokens ? '其中输出 '+fmt(t.output)+' Token。' : '尚未收到本轮用量。';
+  $('note').textContent = usage+'观测跨度可能包含等待，不能据此判断实际工作时长。';
+  const issues = findings(t), change = JSON.stringify([selected,issues,t.semantic,!!t.tokens,signals(t).map(f => f.code)]);
   if (previous === change) return;
   previous = change;
+  selfReview(t);
   const results = $('findings');
   results.replaceChildren();
   if (!issues.length) results.append(node('p','本轮暂未发现需要提醒的情况。','empty'));
@@ -206,6 +290,7 @@ function detail(t) {
     const article = node('article',''), head = node('div','','row');
     const warn = f.level==='warn';
     head.append(node('span',f.area+' · '+(warn?'需关注':'建议'),warn?'tag warn':'tag'));
+    if (f.source==='semantic') head.append(node('span','模型建议','tag model'));
     if (Number.isInteger(f.ordinal) && f.ordinal>=0) head.append(node('small','第 '+(f.ordinal+1)+' 条记录'));
     const advice = node('p','','advice');
     advice.append(node('b','建议'),f.advice);
