@@ -4,6 +4,7 @@ Set COACH_BIN and AGENTSVIEW_BIN to the two executables, then run with
 Python 3.9+ on macOS or Linux. No packages or existing sessions are needed.
 """
 import json
+import http.client
 import os
 import signal
 import socket
@@ -77,7 +78,7 @@ def wait_for(label, predicate):
 
 
 @contextmanager
-def run(root):
+def run(root, demo=False):
     home = root / "home"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -85,6 +86,8 @@ def run(root):
     command = [COACH, "-codex-dir", home / ".codex/sessions", "-claude-dir",
                home / ".claude/projects", "-state", root / "state",
                "-agentsview", AGENTSVIEW, "-port", str(port)]
+    if demo:
+        command.append("-demo-label")
     env = dict(HOME=str(home), PATH="/usr/bin:/bin", TMPDIR=str(root))
     log = root / "collector.log"
     before = set((root / "state").glob("run-*"))
@@ -124,6 +127,19 @@ def new_rollout(folder):
     path = folder / f"rollout-{datetime.now():%Y-%m-%dT%H-%M-%S}-{sid}.jsonl"
     path.write_bytes(event("session_meta", id=sid, cwd="/synthetic/project"))
     return path
+
+
+def live_tasks(root):
+    line = next(row for row in (root / "collector.log").read_text().splitlines()
+                if "coach url http://127.0.0.1:" in row)
+    port = int(line.rsplit(":", 1)[1])
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as client:
+        client.request("GET", "/api/live")
+        response = client.getresponse()
+        assert response.status == 200
+        raw = response.read()
+        assert HISTORY.encode() not in raw and b"echo synthetic" not in raw
+        return json.loads(raw)["tasks"]
 
 
 def check(root):
@@ -183,6 +199,20 @@ def check(root):
         wait_for("AgentsView indexing", indexed)
         assert forwarded().count(b"resumed-line") == 1
         print("History isolation, split writes, custom tool and token counts verified")
+        def live_counts():
+            totals = sorted(t["tokens"] for t in live_tasks(root) if t["tokens"])
+            return totals == [32, 112]
+        wait_for("live token accounting", live_counts)
+        append(fresh, message("只读排查，不要修改文件"))
+        for i in range(3):
+            key = f"retry_{i}"
+            append(fresh, event("response_item", type="function_call", name="exec_command",
+                                call_id=key, arguments=json.dumps({"cmd": "cat example.txt"})) +
+                   event("response_item", type="function_call_output", call_id=key,
+                         output="Process exited with code 1\nPermission denied"))
+        wait_for("live retry alert", lambda: any(
+            f["code"] == "retry_failure" for t in live_tasks(root) for f in t["findings"]))
+        print("Live token accounting and repeated failure warning verified")
     append(old, message(HISTORY))
     with run(root) as state:
         assert not forwarded()
