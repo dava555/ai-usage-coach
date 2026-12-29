@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 使用教练 · 实时评估</title>
+<style>
+:root{--ink:#172d43;--sub:#52697d;--line:#dbe4e9;--green:#006f65;--mint:#e7f6f2;--amber:#91530a;--sand:#fff4df}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f9;color:var(--ink);font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1192px;margin:auto;padding:0 30px}
+header{background:#fff;border-bottom:1px solid var(--line)}
+header>div,.row,.line{display:flex;align-items:center;gap:10px}
+header>div{min-height:68px;flex-wrap:wrap;padding-block:12px}
+header b{font-size:18px}
+svg{flex:none;display:block}
+.end{margin-left:auto}
+button,select{font:inherit;cursor:pointer;color:inherit;text-align:left;background:white;border:1px solid var(--line);border-radius:9px;padding:7px 12px}
+button:hover,select:hover{border-color:#87aaa8}
+a{color:var(--green);font-size:14px;font-weight:600;text-underline-offset:4px}
+:focus-visible{outline:3px solid #207fc6;outline-offset:-3px}
+h1,h2,h3,p{margin:0}
+h1{font-size:27px;margin:26px 0 3px}
+h2{font-size:19px}
+h3{font-size:16px}
+small,.muted{font-size:13px;color:var(--sub)}
+.tag{color:var(--green);background:var(--mint);font-size:13px;padding:3px 9px;border-radius:6px;font-weight:600}
+.warn,#demo,#notice{color:var(--amber);background:var(--sand)}
+#notice{padding:10px 15px;border-radius:10px;margin-top:16px;overflow-wrap:anywhere}
+#areas,.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+#areas{margin:18px 0 24px}
+#areas button{display:flex;align-items:center;gap:11px;padding:16px;border-radius:12px;font-weight:600}
+#areas svg{color:var(--green);width:23px}
+#areas button[aria-pressed=true]{border-color:var(--green);background:var(--mint);box-shadow:inset 0 0 0 1px var(--green)}
+#areas b{font-size:22px;margin-left:auto}
+#areas b.hot{color:var(--amber)}
+#filters{flex-wrap:wrap;margin-bottom:13px}
+#filters select,#filters button{font-size:14px}
+.panel{display:grid;grid-template-columns:30% 1fr;background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 14px #20355704}
+#list{overflow:auto;max-height:68vh;border-right:1px solid var(--line)}
+#list button{display:block;width:100%;border:0;border-radius:0;padding:16px 18px;border-bottom:1px solid #e6edf1}
+#list button:hover{background:#f6f9fa}
+#list button[aria-pressed=true]{background:var(--mint);box-shadow:inset 4px 0 var(--green)}
+#list small{display:block;margin-top:5px}
+#list .tag{margin-left:auto;white-space:nowrap}
+#detail{padding:23px 26px;min-width:0}
+#detail .row{flex-wrap:wrap}
+#detail p,#detail h3,#detail h2{overflow-wrap:anywhere}
+.metrics{margin:20px 0 8px;border-block:1px solid var(--line);padding:14px 0}
+.metrics b{display:block;font-size:19px;overflow-wrap:anywhere}
+article{padding:18px 0 0}
+article+article{border-top:1px solid var(--line);margin-top:20px}
+article h3{margin:9px 0 5px}
+article p{line-height:1.75;white-space:pre-line}
+.advice{margin-top:10px;padding:10px 13px;border-left:3px solid #77bbae;background:#f1f9f7}
+.advice b{margin-right:10px;color:var(--green)}
+.empty{padding:44px 15px;text-align:center;color:var(--sub)}
+#empty{background:white;border-radius:12px;border:1px dashed #bcced7}
+footer{margin:18px 0 32px}
+[hidden]{display:none!important}
+@media(max-width:850px){
+  main,header>div{padding-inline:16px}
+  #areas{gap:8px}
+  #areas button{gap:7px;padding:10px}
+  .panel{grid-template-columns:1fr}
+  #list{max-height:185px;border:0;border-bottom:1px solid var(--line)}
+  #list button{padding:10px 15px}
+  #detail{padding:18px}
+}
+@media(max-width:630px){
+  #areas,.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  h1{font-size:23px}
+  #filters h2{width:100%}
+  #filters select{margin:0}
+  #filters{gap:6px}
+  #filters button,#filters select{padding:6px 9px}
+  #stamp{width:100%}
+  #detail .end{margin:0}
+}
+</style>
+<header><div>
+  <svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="#006f65"/><path d="M6 18h6l4-10 4 18 3-8h5" fill="none" stroke="white" stroke-linejoin="round" stroke-width="2.3"/></svg>
+  <b>AI 使用教练</b><span id="demo" class="tag" hidden>模拟数据</span>
+  <span class="end tag" role="status" id="status">连接中</span><small id="stamp"></small>
+</div></header>
+<main>
+  <p id="notice" role="alert" hidden></p>
+  <h1>实时评估</h1>
+  <p class="muted">按当前智能体统计各类提醒。点击类别筛选任务，再次点击取消。</p>
+  <div id="areas" role="group" aria-label="按提醒类别筛选"></div>
+  <div id="filters" class="row">
+    <h2 id="count">任务</h2>
+    <select class="end" id="agent" aria-label="智能体"><option value="">全部智能体</option><option value="codex">Codex</option><option value="claude">Claude Code</option></select>
+    <select id="level" aria-label="提醒级别"><option value="">全部任务</option><option value="any">有提醒</option><option value="warn">需关注</option><option value="tip">有建议</option></select>
+    <button id="reset" type="button">重置筛选</button>
+  </div>
+  <div id="empty" class="empty">正在连接本地服务…</div>
+  <div class="panel" id="panel" hidden>
+    <nav id="list" aria-label="任务列表"></nav>
+    <section id="detail" aria-label="任务评估详情">
+      <div class="row"><h2 id="kind"></h2><span class="tag" id="phase"></span>
+        <a id="session" class="end" target="_blank" rel="noopener noreferrer">查看原始会话 ↗</a></div>
+      <p id="identity" class="muted"></p>
+      <div class="metrics">
+        <div><small>记录的 Token</small><b id="tokens"></b></div>
+        <div><small>其中缓存命中</small><b id="cached"></b></div>
+        <div><small>工具调用</small><b id="calls"></b></div>
+        <div><small>观测跨度</small><b id="duration"></b></div>
+      </div>
+      <p class="muted" id="note"></p>
+      <div id="findings"></div>
+    </section>
+  </div>
+  <footer class="muted">用量取自本地记录。规则给出待核实的线索，估算仅供参考。没有提醒也不代表任务已验收。</footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const icons = {
+  '使用方式':'M3 4h18v13H9l-5 4v-4H3z M7 9h10 M7 13h6',
+  '产出':'M6 3h12v18H6z M9 3V2h6v1 M9 12l2 2 5-5',
+  'Token':'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  '耗时':'M12 2a10 10 0 1 0 .01 0 M12 6v6l4 3'
+};
+let data = {tasks:[]}, area = '', selected = '', previous = '';
+const key = task => JSON.stringify([task.agent,task.id,task.turn]);
+const fmt = n => n == null ? '—' : n.toLocaleString('zh-CN');
+const identity = t => [t.agent === 'claude' ? 'Claude Code' : 'Codex', t.id.slice(-8), '第 '+t.turn+' 轮'].join(' · ');
+function node(tag, text, cls='') {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = cls;
+  return el;
+}
+for (const [name, path] of Object.entries(icons)) {
+  const button = node('button','');
+  // SVG paths are static, never taken from a transcript.
+  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
+  button.append(name,node('b','—'));
+  button.onclick = () => { area = area === name ? '' : name; render(); };
+  $('areas').append(button);
+}
+const findings = t => (t.findings || []).filter(f => (!area || area === f.area) &&
+  (!['warn','tip'].includes($('level').value) || f.level === $('level').value));
+function render() {
+  const tasks = data.tasks.filter(t => !$('agent').value || t.agent === $('agent').value);
+  Object.keys(icons).forEach((name,i) => {
+    const btn = $('areas').children[i], count = btn.lastElementChild;
+    btn.setAttribute('aria-pressed',area === name);
+    count.textContent = tasks.reduce((sum,t) => sum + (t.findings || []).filter(f => f.area === name).length,0);
+    count.classList.toggle('hot', Number(count.textContent)>0);
+  });
+  const shown = tasks.filter(t => (!area && !$('level').value) || findings(t).length);
+  $('count').textContent = '任务 · '+shown.length;
+  $('panel').hidden = !shown.length;
+  $('empty').hidden = !!shown.length;
+  $('empty').textContent = data.tasks.length ? '没有符合筛选条件的任务。请重置筛选。' : '等待新任务。开始一轮对话后，评估会自动显示在这里。';
+  if (!shown.length) return;
+  const active = shown.find(t => key(t) === selected) || shown.find(t => findings(t).some(f => f.level==='warn')) || shown[0];
+  selected = key(active);
+  // Reuse buttons by task so polling preserves keyboard focus and list scroll.
+  const list = $('list'), existing = new Map(Array.from(list.children,btn => [btn.dataset.key,btn]));
+  const holdOrder = list.contains(document.activeElement);
+  shown.forEach((task,i) => {
+    const id = key(task), issues = findings(task), warn = issues.some(f=>f.level==='warn');
+    let btn = existing.get(id);
+    if (!btn) {
+      btn = node('button','');
+      btn.dataset.key = id;
+      btn.onclick = () => {selected=id; render();};
+      const line = node('span','','line');
+      line.append(node('b',''),node('span',''));
+      btn.append(line,node('small',identity(task)));
+    }
+    existing.delete(id);
+    btn.setAttribute('aria-pressed',id===selected);
+    const [title,tag] = btn.firstElementChild.children;
+    title.textContent = task.kind;
+    tag.className = warn ? 'tag warn' : 'tag';
+    tag.textContent = issues.length ? issues.length+' 条'+(warn?' · 需关注':'建议') : task.status;
+    // While the user navigates the list, hold its order until focus leaves.
+    if (!btn.parentNode && holdOrder) list.append(btn);
+    else if (!holdOrder && list.children[i]!==btn) list.insertBefore(btn,list.children[i] || null);
+  });
+  existing.forEach(btn=>btn.remove());
+  detail(active);
+}
+function detail(t) {
+  $('kind').textContent = t.kind;
+  $('phase').textContent = t.status;
+  $('identity').textContent = identity(t);
+  const safe = /^http:\/\/127\.0\.0\.1:\d+$/.test(data.agentsview);
+  $('session').hidden = !safe;
+  if (safe) $('session').href = data.agentsview+'/sessions/'+encodeURIComponent(t.id);
+  for (const name of ['tokens','cached','calls']) $(name).textContent = fmt(t[name]);
+  const s = Math.round(t.seconds);
+  $('duration').textContent = !Number.isFinite(s) || s<0 ? '—' : (s>=60 ? Math.floor(s/60)+' 分 ' : '')+(s%60)+' 秒';
+  if (!t.tokens) { $('tokens').textContent = '待上报'; $('cached').textContent = '—'; }
+  $('note').textContent = !t.tokens ? '尚未收到本轮用量。观测跨度可能包含等待。' : '其中输出 '+fmt(t.output)+' Token。观测跨度可能包含等待，不能据此判断实际工作时长。';
+  const issues = findings(t), change = JSON.stringify([selected,issues]);
+  if (previous === change) return;
+  previous = change;
+  const results = $('findings');
+  results.replaceChildren();
+  if (!issues.length) results.append(node('p','本轮暂未发现需要提醒的情况。','empty'));
+  for (const f of issues) {
+    const article = node('article',''), head = node('div','','row');
+    const warn = f.level==='warn';
+    head.append(node('span',f.area+' · '+(warn?'需关注':'建议'),warn?'tag warn':'tag'));
+    if (Number.isInteger(f.ordinal) && f.ordinal>=0) head.append(node('small','第 '+(f.ordinal+1)+' 条记录'));
+    const advice = node('p','','advice');
+    advice.append(node('b','建议'),f.advice);
+    article.append(head,node('h3',f.title),node('p',f.evidence),advice);
+    results.append(article);
+  }
+}
+$('agent').onchange = $('level').onchange = render;
+$('reset').onclick = () => { area = $('agent').value = $('level').value = ''; render(); };
+async function poll() {
+  try {
+    const res = await fetch('/api/live',{cache:'no-store',signal:AbortSignal.timeout(6500)});
+    if (!res.ok) throw Error();
+    const next = await res.json();
+    next.tasks ??= [];
+    data = next;
+    render();
+    $('demo').hidden = !data.demo;
+    $('status').textContent = data.error ? '数据不完整' : '实时更新';
+    $('status').className = data.error ? 'tag warn' : 'tag';
+    $('notice').hidden = !data.error;
+    $('notice').textContent = data.error || '';
+    if (data.error && !data.tasks.length) $('empty').textContent = '暂时没有可展示的评估。';
+    $('stamp').textContent = '更新于 '+new Date(data.updated).toLocaleTimeString('zh-CN',{hour12:false});
+  } catch {
+    $('status').textContent = '连接中断';
+    $('status').className = 'tag warn';
+    $('notice').hidden = false;
+    $('notice').textContent = '暂时无法获取评估，正在重连。'+(data.tasks.length?'下方保留上次结果。':'');
+    if (!data.tasks.length) $('empty').textContent = '等待本地服务恢复…';
+  } finally {
+    setTimeout(poll,2000);
+  }
+}
+poll();
+</script>
+</html>
