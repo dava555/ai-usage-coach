@@ -21,11 +21,13 @@ type cursor struct {
 }
 
 type Source struct {
-	root  *os.Root
-	dest  *os.Root
-	codex bool
-	start time.Time
-	files map[string]cursor
+	// OnRecord consumes a borrowed, filtered row synchronously before indexing.
+	OnRecord func([]byte)
+	root     *os.Root
+	dest     *os.Root
+	codex    bool
+	start    time.Time
+	files    map[string]cursor
 }
 
 func Open(dir, output string, codex bool) (*Source, error) {
@@ -158,6 +160,9 @@ func (s *Source) forward(ctx context.Context, name string, info fs.FileInfo, off
 				}
 			}
 		}
+		if s.OnRecord != nil {
+			s.OnRecord(row)
+		}
 		// The borrowed read buffer must not be extended in place.
 		if _, err := out.Write(append(row[:len(row):len(row)], '\n')); err != nil {
 			return err
@@ -183,7 +188,7 @@ type envelope struct {
 // an old conversation inside a new record. Keep the boundary without its text.
 func (s *Source) filter(row []byte) ([]byte, envelope) {
 	var event envelope
-	if json.Unmarshal(row, &event) != nil || event.Timestamp.Before(s.start) || event.Summary {
+	if json.Unmarshal(row, &event) != nil || event.Timestamp.Before(s.start) || (s.codex && event.Summary) {
 		return nil, event
 	}
 	if s.codex {
@@ -194,6 +199,19 @@ func (s *Source) filter(row []byte) ([]byte, envelope) {
 		default:
 			return nil, event
 		}
+	} else if event.Summary {
+		// Keep only the Claude DAG links so retries do not span compaction.
+		var boundary struct {
+			envelope
+			UUID    string `json:"uuid"`
+			Parent  string `json:"parentUuid"`
+			Session string `json:"sessionId"`
+		}
+		if json.Unmarshal(row, &boundary) != nil || boundary.UUID == "" || boundary.Session == "" {
+			return nil, event
+		}
+		boundary.Type = "user"
+		row, _ = json.Marshal(boundary)
 	} else {
 		switch event.Type {
 		case "user", "assistant", "system", "progress":
