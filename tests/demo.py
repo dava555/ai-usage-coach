@@ -27,17 +27,19 @@ def examples(codex, claude):
     append(claude / f"{sid}.jsonl", claude_turn(sid))
     append(new_rollout(codex), message("帮我优化一下这个项目"))
     append(new_rollout(codex), message("请修复问题并运行测试") +
-           message("单元测试已通过。", "assistant") + usage(100))
+           message("单元测试已通过。\n使用自评｜适合｜对齐｜有据｜精简｜待核", "assistant") + usage(100))
     output = "Synthetic build log line.\n" * 280
     append(new_rollout(codex), message("只读检查构建日志，预算 1000 tokens") +
            call("cat build.log", output) + call("cat build.log", output) +
-           message("检查完成。", "assistant") + usage(3200))
+           message("检查完成。重复拉取未变的日志浪费了上下文，下次只查新增行。\n"
+                   "使用自评｜适合｜对齐｜待核｜冗余｜待核", "assistant") + usage(3200))
     path = new_rollout(codex)
     append(path, message("请在 1 秒内排查文件读取失败的原因"))
     for _ in range(3):
         sleep(0.8)
         append(path, call("cat sample.txt", "Process exited with code 1\nPermission denied"))
-    append(path, message("缺少权限。", "assistant") + usage(160))
+    append(path, message("缺少权限。三次读取没有进展，应先检查权限。\n"
+                         "使用自评｜适合｜对齐｜有据｜待核｜空转", "assistant") + usage(160))
 
 
 def demo(root):
