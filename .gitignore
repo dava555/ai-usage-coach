@@ -1,0 +1,8 @@
+/coach
+/ai-usage-coach
+__pycache__/
+*.jsonl
+*.db
+*.db-*
+run-*/
+.DS_Store
