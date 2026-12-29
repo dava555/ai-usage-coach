@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/dava555/ai-usage-coach/internal/capture"
+	"github.com/dava555/ai-usage-coach/internal/coach"
 )
 
 type options struct {
 	codex, claude, state, bin string
-	port                      int
+	port, coachPort           int
+	demo                      bool
 }
 
 func main() {
@@ -32,6 +34,8 @@ func main() {
 	flag.StringVar(&o.state, "state", "", "retain a fresh run under this existing directory (default: temporary)")
 	flag.StringVar(&o.bin, "agentsview", "agentsview", "path to AgentsView v0.53.0")
 	flag.IntVar(&o.port, "port", 18630, "local dashboard port")
+	flag.IntVar(&o.coachPort, "coach-port", 0, "live assessment port (default: choose a free loopback port)")
+	flag.BoolVar(&o.demo, "demo-label", false, "label synthetic inputs on the assessment page")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -117,6 +121,7 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	var sources []*capture.Source
+	var reads coach.ReadIndex
 	for _, in := range []struct {
 		path, sub string
 		codex     bool
@@ -129,15 +134,19 @@ func run(ctx context.Context, o options) error {
 			return err
 		}
 		defer src.Close()
+		if !in.codex {
+			src.OnRecord = reads.ObserveClaude
+		}
 		if err := src.Baseline(ctx); err != nil {
 			return err
 		}
 		sources = append(sources, src)
 	}
-	return serve(ctx, bin, home, o.port, sources)
+	return serve(ctx, bin, home, o, sources, &reads)
 }
 
-func serve(ctx context.Context, bin, home string, port int, sources []*capture.Source) error {
+func serve(ctx context.Context, bin, home string, o options, sources []*capture.Source, reads *coach.ReadIndex) error {
+	port := o.port
 	// Never inherit agent roots, cloud credentials, or the user's real HOME.
 	cmd := exec.Command(bin, "serve", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-browser", "--no-update-check", "--events-coalesce-interval", "1s")
 	cmd.Dir = home
@@ -187,6 +196,11 @@ func serve(ctx context.Context, bin, home string, port int, sources []*capture.S
 	case <-time.After(20 * time.Second):
 		return errors.New("AgentsView startup timeout")
 	}
+	stopCoach, err := coach.Start(ctx, o.coachPort, port, o.demo, reads)
+	if err != nil {
+		return fmt.Errorf("start live coach: %w", err)
+	}
+	defer stopCoach()
 	start := time.Now().UTC()
 	log.Printf("collector ready since %s; dashboard http://127.0.0.1:%d", start.Format(time.RFC3339Nano), port)
 	ticker := time.NewTicker(500 * time.Millisecond)
